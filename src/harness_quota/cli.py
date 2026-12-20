@@ -18,7 +18,7 @@ def snapshot_age(snapshot: dict[str, Any]) -> int:
     return int(time.time()) - int(snapshot["capturedAt"])
 
 
-def cmd_chip(provider: str, max_age: int, refresh_after: int) -> int:
+def cmd_chip(provider: str, max_age: int, refresh_after: int, reset: str | None) -> int:
     providers = PROVIDERS if provider == "all" else (provider,)
     chips = []
     for current_provider in providers:
@@ -26,7 +26,7 @@ def cmd_chip(provider: str, max_age: int, refresh_after: int) -> int:
         if read_snapshot(current_provider, refresh_after) is None:
             refresh_in_background(current_provider)
         stale = snapshot is not None and snapshot_age(snapshot) > max_age
-        chip = format_chip(current_provider, snapshot, stale=stale)
+        chip = format_chip(current_provider, snapshot, stale=stale, reset=reset)
         if chip:
             chips.append(chip)
     print("  ".join(chips))
@@ -119,6 +119,7 @@ def parser() -> argparse.ArgumentParser:
     chip.add_argument("provider", choices=(*PROVIDERS, "all"))
     chip.add_argument("--max-age", type=nonnegative_integer, default=DEFAULT_STALE_MARKER_AGE)
     chip.add_argument("--refresh-after", type=nonnegative_integer, default=DEFAULT_REFRESH_INTERVAL)
+    chip.add_argument("--reset", choices=("5h", "1w"), default=None)
 
     refresh = subparsers.add_parser("refresh", help="fetch current quota")
     refresh.add_argument("provider", choices=(*PROVIDERS, "all"))
@@ -165,7 +166,7 @@ def main(arguments: list[str] | None = None) -> int:
                 args.require_all,
             )
         if args.command == "chip":
-            return cmd_chip(args.provider, args.max_age, args.refresh_after)
+            return cmd_chip(args.provider, args.max_age, args.refresh_after, args.reset)
         if args.command == "refresh":
             return cmd_refresh(args.provider, args.timeout)
         if args.command == "details":
