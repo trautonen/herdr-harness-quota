@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/trautonen/herdr-harness-quota/compare/v0.3.2...v0.4.0) (2026-12-20)
+
+
+### Features
+
+* show time until quota reset in chips ([b37a0cf](https://github.com/trautonen/herdr-harness-quota/commit/b37a0cf2ec6f6abf585d71b42246ad692b81f18c))
+
 ## [0.3.2](https://github.com/trautonen/herdr-harness-quota/compare/v0.3.1...v0.3.2) (2026-10-11)
 
 
