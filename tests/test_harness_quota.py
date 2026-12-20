@@ -162,6 +162,84 @@ class QuotaTest(unittest.TestCase):
         self.assertEqual(quota.format_chip("claude", snapshot), "cl 5h19%! 1w82%")
         self.assertEqual(quota.format_chip("claude", snapshot, stale=True), "cl? 5h19%! 1w82%")
 
+    def test_reset_suffix_follows_percentage_and_warning(self):
+        now = 1_000_000
+        snapshot = {
+            "windows": [
+                {"minutes": 300, "usedPercent": 83, "resetsAt": now + 45 * 60, "estimated": False},
+                {
+                    "minutes": 10080,
+                    "usedPercent": 27,
+                    "resetsAt": now + 3600 * 45,
+                    "estimated": False,
+                },
+            ]
+        }
+
+        self.assertEqual(
+            quota.format_chip("codex", snapshot, reset="5h", now=now), "cx 5h17%!·45m 1w73%"
+        )
+        self.assertEqual(
+            quota.format_chip("codex", snapshot, reset="1w", now=now), "cx 5h17%! 1w73%·1d21h"
+        )
+        self.assertEqual(quota.format_chip("codex", snapshot, now=now), "cx 5h17%! 1w73%")
+
+    def test_reset_suffix_formats_boundaries_with_two_largest_units(self):
+        now = 1_000_000
+        expectations = (
+            (59, "1m"),
+            (60, "1m"),
+            (61, "2m"),
+            (45 * 60, "45m"),
+            (3600, "1h"),
+            (3 * 3600 + 58 * 60, "3h58m"),
+            (23 * 3600 + 59 * 60 + 30, "1d"),
+            (86400, "1d"),
+            (86400 + 59, "1d"),
+            (86400 + 3600 + 1800, "1d1h"),
+            (2 * 86400, "2d"),
+            (2 * 86400 + 5 * 3600 + 59 * 60, "2d5h"),
+        )
+
+        for seconds, expected in expectations:
+            with self.subTest(seconds=seconds):
+                snapshot = {
+                    "windows": [{"minutes": 300, "usedPercent": 10, "resetsAt": now + seconds}]
+                }
+                self.assertEqual(
+                    quota.format_chip("claude", snapshot, reset="5h", now=now),
+                    f"cl 5h90%·{expected}",
+                )
+
+    def test_reset_suffix_is_omitted_without_a_future_reset(self):
+        now = 1_000_000
+        windows = {
+            "past": {"resetsAt": now - 1},
+            "equal": {"resetsAt": now},
+            "missing": {"resetsAt": None},
+            "estimated": {"resetsAt": now + 3600, "estimated": True},
+        }
+
+        for name, fields in windows.items():
+            with self.subTest(name=name):
+                snapshot = {"windows": [{"minutes": 300, "usedPercent": 10, **fields}]}
+                self.assertEqual(
+                    quota.format_chip("claude", snapshot, reset="5h", now=now), "cl 5h90%"
+                )
+
+    def test_reset_suffix_ignores_boolean_reset_time(self):
+        snapshot = {"windows": [{"minutes": 300, "usedPercent": 10, "resetsAt": True}]}
+
+        self.assertEqual(quota.format_chip("claude", snapshot, reset="5h", now=0), "cl 5h90%")
+
+    def test_reset_suffix_uses_current_time_when_not_given(self):
+        snapshot = {"windows": [{"minutes": 300, "usedPercent": 10, "resetsAt": 1_003_600}]}
+
+        with patch("time.time", return_value=1_000_000):
+            self.assertEqual(quota.format_chip("claude", snapshot, reset="5h"), "cl 5h90%·1h")
+        with patch("time.time", return_value=1_001_800):
+            self.assertEqual(quota.format_chip("claude", snapshot, reset="5h"), "cl 5h90%·30m")
+
     def test_omits_missing_windows(self):
         snapshot = {"windows": [{"minutes": 300, "usedPercent": 42}]}
         self.assertEqual(quota.format_chip("codex", snapshot), "cx 5h58%")
@@ -327,6 +405,54 @@ class QuotaTest(unittest.TestCase):
 
         self.assertEqual(outputs[600], ("cx 5h58%\n", "Codex   5h58%  (600s old)"))
         self.assertEqual(outputs[601], ("cx? 5h58%\n", "Codex?  5h58%  (601s old)"))
+
+    def test_chip_reset_option_appends_time_to_the_chosen_window(self):
+        windows = [
+            {"minutes": 300, "usedPercent": 6, "resetsAt": 1_000_000 + 3 * 3600 + 58 * 60 - 10},
+            {"minutes": 10080, "usedPercent": 81, "resetsAt": 1_000_000 + 45 * 3600 - 10},
+            {"minutes": 43200, "usedPercent": 75, "resetsAt": None, "estimated": True},
+        ]
+        outputs = {}
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            with patch.dict(os.environ, {"XDG_CACHE_HOME": temporary_directory}):
+                with patch("time.time", return_value=1_000_000):
+                    quota.write_snapshot("claude", windows)
+                for arguments in ([], ["--reset", "5h"], ["--reset", "1w"]):
+                    output = io.StringIO()
+                    with patch("time.time", return_value=1_000_010):
+                        with patch.object(quota.cli, "refresh_in_background"):
+                            with redirect_stdout(output):
+                                quota.main(["chip", "claude", *arguments])
+                    outputs[tuple(arguments)] = output.getvalue()
+
+        self.assertEqual(outputs[()], "cl 5h94% 1w19%! 30d25%\n")
+        self.assertEqual(outputs[("--reset", "5h")], "cl 5h94%·3h58m 1w19%! 30d25%\n")
+        self.assertEqual(outputs[("--reset", "1w")], "cl 5h94% 1w19%!·1d21h 30d25%\n")
+
+    def test_chip_reset_option_applies_to_every_provider(self):
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            with patch.dict(os.environ, {"XDG_CACHE_HOME": temporary_directory}):
+                with patch("time.time", return_value=1_000_000):
+                    quota.write_snapshot(
+                        "claude", [{"minutes": 300, "usedPercent": 6, "resetsAt": 1_003_600}]
+                    )
+                    quota.write_snapshot(
+                        "codex", [{"minutes": 300, "usedPercent": 83, "resetsAt": 1_002_700}]
+                    )
+                    with patch.object(quota.cli, "refresh_in_background"):
+                        with redirect_stdout(output):
+                            quota.main(["chip", "all", "--reset", "5h"])
+
+        self.assertEqual(output.getvalue(), "cl 5h94%·1h  cx 5h17%!·45m\n")
+
+    def test_chip_reset_option_rejects_other_windows(self):
+        for value in ("30d", "5h,1w"):
+            with self.subTest(value=value):
+                errors = io.StringIO()
+                with redirect_stderr(errors), self.assertRaises(SystemExit) as raised:
+                    quota.main(["chip", "claude", "--reset", value])
+                self.assertEqual(raised.exception.code, 2)
 
     def test_chip_without_snapshot_prints_nothing_and_refreshes(self):
         with tempfile.TemporaryDirectory() as temporary_directory:

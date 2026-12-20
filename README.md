@@ -34,11 +34,11 @@ herdr plugin link /path/to/herdr-harness-quota
 
 ### Tab-bar configuration
 
-To show quota chips in the tab bar, add the command entries from [`examples/herdr-config.toml`](examples/herdr-config.toml) to the Herdr configuration. Replace `/path/to/herdr-harness-quota` in each entry with the checkout path or the installed plugin root, which `herdr plugin list --json` reports as `plugin_root`. Tab-bar commands do not receive `$HERDR_PLUGIN_ROOT`, so the path must be absolute. The example runs each chip every 30 seconds with a 2-second timeout and separates the chips with two spaces.
+To show quota chips in the tab bar, add the command entries from [`examples/herdr-config.toml`](examples/herdr-config.toml) to the Herdr configuration. Replace `/path/to/herdr-harness-quota` in each entry with the checkout path or the installed plugin root, which `herdr plugin list --json` reports as `plugin_root`. Tab-bar commands do not receive `$HERDR_PLUGIN_ROOT`, so the path must be absolute. The example runs each chip every 30 seconds with a 2-second timeout and separates the chips with two spaces. Add `--reset 5h` or `--reset 1w` to a chip command in the Herdr configuration to show the countdown for that window.
 
 ### Reading a chip
 
-`cl`, `cx`, and `cr` stand for Claude, Codex, and Cursor. The `5h`, `1w`, and `30d` windows show the percent remaining, not the percent used. A trailing `!` marks a window with less than 20% remaining. A `?` after the provider label means the cached snapshot is older than `--max-age` (one hour by default). An empty chip means no readable snapshot or no usable quota window. See [Unified model](#unified-model) for how the 30-day and Cursor windows are estimated.
+`cl`, `cx`, and `cr` stand for Claude, Codex, and Cursor. The `5h`, `1w`, and `30d` windows show the percent remaining, not the percent used. A trailing `!` marks a window with less than 20% remaining. With `--reset`, a `·` suffix shows the time until the selected window resets, after any `!` marker. The countdown uses `m` for minutes, `h` for hours, and `d` for days, with at most two units. A `?` after the provider label means the cached snapshot is older than `--max-age` (one hour by default). An empty chip means no readable snapshot or no usable quota window. See [Unified model](#unified-model) for how the 30-day and Cursor windows are estimated.
 
 ### Refresh and details
 
@@ -189,7 +189,7 @@ Cursor's Auto and API allowances map to the synthetic 5-hour and weekly windows.
 
 ```text
 harness-quota [options]
-harness-quota chip claude|codex|cursor|all [--max-age SECONDS] [--refresh-after SECONDS]
+harness-quota chip claude|codex|cursor|all [--max-age SECONDS] [--refresh-after SECONDS] [--reset 5h|1w]
 harness-quota refresh claude|codex|cursor|all [--timeout SECONDS]
 harness-quota details [--max-age SECONDS]
 ```
@@ -224,6 +224,8 @@ harness-quota --refresh never
 ### Herdr commands
 
 `chip PROVIDER` prints compact quota text for the Herdr tab bar. `all` prints every provider on one line. A chip reads the cache and returns immediately. When the snapshot is missing or older than `--refresh-after SECONDS` (default 900), it also starts a detached refresh. A chip keeps showing the last cached quota while a refresh runs or fails. Once the snapshot is older than `--max-age SECONDS` (default 3600), the provider label gets a `?` marker, for example `cx? 5h92% 1w89% 30d90%`. A chip prints nothing when no readable snapshot exists or the snapshot holds no usable quota window.
+
+`chip PROVIDER --reset 5h` or `--reset 1w` appends the time until that window resets after a middle dot, for example `cl 5h94%·3h58m 1w27% 30d25%` with `--reset 5h`. The suffix is left out for estimated windows (so Cursor normally shows none), windows without a reset time, and reset times at or before the current time. Without `--reset`, chip output is unchanged.
 
 `refresh PROVIDER` fetches current quota for one provider or `all` and updates the cache. `--timeout SECONDS` sets the timeout per provider (default 12). It exits with status 1 when any provider fails.
 
